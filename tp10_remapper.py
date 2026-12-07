@@ -806,25 +806,59 @@ class MouseRemapperEngine:
 
 def get_autostart_status() -> bool:
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_READ) as key:
-            winreg.QueryValueEx(key, APP_NAME)
-            return True
-    except FileNotFoundError:
+        res = subprocess.run(
+            ["schtasks", "/Query", "/TN", APP_NAME],
+            capture_output=True,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        return res.returncode == 0
+    except Exception:
         return False
 
+def _remove_legacy_run_reg():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, APP_NAME)
+    except OSError:
+        pass
+
 def set_autostart(enable: bool):
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
-        if enable:
-            if getattr(sys, "frozen", False):
-                cmd = f'"{sys.executable}" --minimized'
-            else:
-                cmd = f'"{sys.executable}" "{os.path.abspath(__file__)}" --minimized'
-            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, cmd)
+    _remove_legacy_run_reg()
+    if enable:
+        if getattr(sys, "frozen", False):
+            exe_path = sys.executable
+            arg_str = "--minimized"
         else:
-            try:
-                winreg.DeleteValue(key, APP_NAME)
-            except FileNotFoundError:
-                pass
+            exe_path = sys.executable
+            arg_str = f'"{os.path.abspath(__file__)}" --minimized'
+
+        exe_escaped = exe_path.replace("'", "''")
+        arg_escaped = arg_str.replace("'", "''")
+        ps_cmd = (
+            f"$action = New-ScheduledTaskAction -Execute '{exe_escaped}' -Argument '{arg_escaped}'; "
+            f"$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
+            f"$principal = New-ScheduledTaskPrincipal -UserId \"$env:USERDOMAIN\\$env:USERNAME\" "
+            f"-LogonType Interactive -RunLevel Highest; "
+            f"$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries "
+            f"-DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero); "
+            f"Register-ScheduledTask -TaskName '{APP_NAME}' -Action $action -Trigger $trigger "
+            f"-Principal $principal -Settings $settings -Force | Out-Null"
+        )
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            raise RuntimeError(err or "Pastikan aplikasi dijalankan sebagai Administrator.")
+    else:
+        subprocess.run(
+            ["schtasks", "/Delete", "/F", "/TN", APP_NAME],
+            capture_output=True,
+            creationflags=CREATE_NO_WINDOW,
+        )
 
 def create_tray_image(active: bool = True) -> Image.Image:
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
