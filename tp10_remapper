@@ -182,6 +182,7 @@ PRESETS = {
     "Default (Bawaan Mouse)": "default",
     "Enter": "enter",
     "Backspace": "backspace",
+    "Escape (Esc)": "esc",
     "Zoom In Browser (Ctrl++)": "ctrl+plus",
     "Zoom Out Browser (Ctrl+-)": "ctrl+minus",
     "Reset Zoom Browser (Ctrl+0)": "ctrl+0",
