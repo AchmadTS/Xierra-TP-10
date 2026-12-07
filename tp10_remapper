@@ -189,6 +189,7 @@ PRESETS = {
     "Copy (Ctrl+C)": "ctrl+c",
     "Paste (Ctrl+V)": "ctrl+v",
     "Undo (Ctrl+Z)": "ctrl+z",
+    "Tab Baru (Ctrl+T)": "ctrl+t",
     "Tutup Tab (Ctrl+W)": "ctrl+w",
     "Buka Tab Ditutup (Ctrl+Shift+T)": "ctrl+shift+t",
     "Pindah Aplikasi (Alt+Tab)": "alt+tab",
