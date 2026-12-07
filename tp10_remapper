@@ -34,10 +34,14 @@ INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+DOUBLE_CLICK_TIMEOUT = 0.28  # Batas jeda klik tengah 2x cepat (detik)
+
 
 class MSLLHOOKSTRUCT(ctypes.Structure):
     _fields_ = [
@@ -47,6 +51,7 @@ class MSLLHOOKSTRUCT(ctypes.Structure):
         ("time", wintypes.DWORD),
         ("dwExtraInfo", ULONG_PTR),
     ]
+
 
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [
@@ -58,6 +63,7 @@ class MOUSEINPUT(ctypes.Structure):
         ("dwExtraInfo", ULONG_PTR),
     ]
 
+
 class KEYBDINPUT(ctypes.Structure):
     _fields_ = [
         ("wVk", wintypes.WORD),
@@ -67,12 +73,14 @@ class KEYBDINPUT(ctypes.Structure):
         ("dwExtraInfo", ULONG_PTR),
     ]
 
+
 class HARDWAREINPUT(ctypes.Structure):
     _fields_ = [
         ("uMsg", wintypes.DWORD),
         ("wParamL", wintypes.WORD),
         ("wParamH", wintypes.WORD),
     ]
+
 
 class _INPUT_UNION(ctypes.Union):
     _fields_ = [
@@ -81,12 +89,14 @@ class _INPUT_UNION(ctypes.Union):
         ("hi", HARDWAREINPUT),
     ]
 
+
 class INPUT(ctypes.Structure):
     _anonymous_ = ("u",)
     _fields_ = [
         ("type", wintypes.DWORD),
         ("u", _INPUT_UNION),
     ]
+
 
 HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -103,6 +113,8 @@ user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WP
 user32.PostThreadMessageW.restype = wintypes.BOOL
 user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 user32.SendInput.restype = wintypes.UINT
+user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+user32.MapVirtualKeyW.restype = wintypes.UINT
 user32.GetForegroundWindow.argtypes = []
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -149,6 +161,7 @@ EXTENDED_VKS = {
 
 PRESETS = {
     "Default (Bawaan Mouse)": "default",
+    "Task View (Win+Tab)": "win+tab",
     "Copy (Ctrl+C)": "ctrl+c",
     "Paste (Ctrl+V)": "ctrl+v",
     "Undo (Ctrl+Z)": "ctrl+z",
@@ -180,7 +193,13 @@ def get_app_dir() -> str:
 CONFIG_PATH = os.path.join(get_app_dir(), "tp10_config.json")
 
 def empty_mapping() -> dict:
-    return {"xbutton1": "default", "xbutton2": "default", "middle": "default"}
+    return {
+        "xbutton1": "default",
+        "xbutton2": "default",
+        "middle": "default",
+        "middle_double": "win+tab",
+    }
+
 
 def is_valid_action(action: str) -> bool:
     action = action.strip().lower()
@@ -204,13 +223,6 @@ def get_exe_from_pid(pid: int) -> str:
         kernel32.CloseHandle(handle)
     return ""
 
-def get_foreground_exe() -> tuple[int, str]:
-    hwnd = user32.GetForegroundWindow()
-    if not hwnd:
-        return 0, ""
-    pid = wintypes.DWORD(0)
-    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return pid.value, get_exe_from_pid(pid.value)
 
 def list_running_app_exes() -> list[str]:
     found = set()
@@ -234,7 +246,30 @@ def send_mouse_click():
     events[1].mi.dwFlags = MOUSEEVENTF_LEFTUP
     user32.SendInput(2, events, ctypes.sizeof(INPUT))
 
+def send_middle_button(down: bool, up: bool):
+    flags_list = []
+    if down:
+        flags_list.append(MOUSEEVENTF_MIDDLEDOWN)
+    if up:
+        flags_list.append(MOUSEEVENTF_MIDDLEUP)
+    if not flags_list:
+        return
+    events = (INPUT * len(flags_list))()
+    for i, flag in enumerate(flags_list):
+        events[i].type = INPUT_MOUSE
+        events[i].mi.dwFlags = flag
+    user32.SendInput(len(flags_list), events, ctypes.sizeof(INPUT))
+
 def execute_action(action: str):
+    if action == "__middle_click__":
+        send_middle_button(down=True, up=True)
+        return
+    if action == "__middle_down__":
+        send_middle_button(down=True, up=False)
+        return
+    if action == "__middle_up__":
+        send_middle_button(down=False, up=True)
+        return
     action = action.strip().lower()
     if action in ("default", "disable", ""):
         return
@@ -253,10 +288,11 @@ def execute_action(action: str):
     for i, vk in enumerate(keys):
         down_events[i].type = INPUT_KEYBOARD
         down_events[i].ki.wVk = vk
+        down_events[i].ki.wScan = user32.MapVirtualKeyW(vk, 0)
         down_events[i].ki.dwFlags = KEYEVENTF_EXTENDEDKEY if vk in EXTENDED_VKS else 0
     user32.SendInput(len(keys), down_events, ctypes.sizeof(INPUT))
 
-    time.sleep(0.015)
+    time.sleep(0.02)
 
     rev_keys = list(reversed(keys))
     up_events = (INPUT * len(rev_keys))()
@@ -264,12 +300,13 @@ def execute_action(action: str):
         flags = KEYEVENTF_KEYUP | (KEYEVENTF_EXTENDEDKEY if vk in EXTENDED_VKS else 0)
         up_events[i].type = INPUT_KEYBOARD
         up_events[i].ki.wVk = vk
+        up_events[i].ki.wScan = user32.MapVirtualKeyW(vk, 0)
         up_events[i].ki.dwFlags = flags
     user32.SendInput(len(rev_keys), up_events, ctypes.sizeof(INPUT))
-
 class MouseRemapperEngine:
     def __init__(self, config: dict, on_profile_change=None):
         self._lock = threading.Lock()
+        self._middle_lock = threading.Lock()
         self.default_mappings = dict(config["default"])
         self.app_mappings = {k.lower(): dict(v) for k, v in config["apps"].items()}
         self.active_mappings = dict(self.default_mappings)
@@ -284,6 +321,11 @@ class MouseRemapperEngine:
         self._action_queue = queue.Queue()
         self._intercepted_buttons = set()
         self._on_profile_change = on_profile_change
+        self._middle_timer = None
+        self._middle_token = 0
+        self._middle_physically_down = False
+        self._middle_passed_down = False
+        self._middle_swallow_up = False
 
     def start(self):
         self._running = True
@@ -294,6 +336,11 @@ class MouseRemapperEngine:
     def stop(self):
         self.enabled = False
         self._running = False
+        with self._middle_lock:
+            self._middle_token += 1
+            if self._middle_timer:
+                self._middle_timer.cancel()
+                self._middle_timer = None
         self._action_queue.put(None)
         if self.hook_thread_id:
             user32.PostThreadMessageW(self.hook_thread_id, WM_QUIT, 0, 0)
@@ -346,41 +393,97 @@ class MouseRemapperEngine:
             except Exception:
                 pass
 
+    def _on_middle_single_timeout(self, token: int, single_action: str):
+        with self._middle_lock:
+            if not self.enabled or token != self._middle_token or self._middle_timer is None:
+                return
+            self._middle_timer = None
+            still_held = self._middle_physically_down
+
+            if single_action == "default":
+                if still_held:
+                    self._middle_passed_down = True
+                    self._action_queue.put("__middle_down__")
+                else:
+                    self._action_queue.put("__middle_click__")
+            elif single_action != "disable":
+                self._action_queue.put(single_action)
+
+    def _handle_middle_event(self, is_down: bool) -> bool:
+        single_action = self.active_mappings.get("middle", "default")
+        double_action = self.active_mappings.get("middle_double", "default")
+
+        with self._middle_lock:
+            if is_down:
+                self._middle_physically_down = True
+
+                if not double_action or double_action == "default":
+                    if single_action and single_action != "default":
+                        self._middle_swallow_up = True
+                        self._action_queue.put(single_action)
+                        return True
+                    self._middle_swallow_up = False
+                    return False
+
+                if self._middle_timer is not None:
+                    self._middle_token += 1
+                    self._middle_timer.cancel()
+                    self._middle_timer = None
+                    self._middle_swallow_up = True
+                    self._middle_passed_down = False
+                    if double_action != "disable":
+                        self._action_queue.put(double_action)
+                    return True
+
+                self._middle_token += 1
+                token = self._middle_token
+                self._middle_swallow_up = True
+                self._middle_passed_down = False
+                self._middle_timer = threading.Timer(
+                    DOUBLE_CLICK_TIMEOUT,
+                    self._on_middle_single_timeout,
+                    args=(token, single_action),
+                )
+                self._middle_timer.daemon = True
+                self._middle_timer.start()
+                return True
+            else:
+                self._middle_physically_down = False
+                if self._middle_passed_down:
+                    self._middle_passed_down = False
+                    self._middle_swallow_up = False
+                    self._action_queue.put("__middle_up__")
+                    return True
+                if self._middle_swallow_up:
+                    self._middle_swallow_up = False
+                    return True
+                return False
+
     def _low_level_mouse_proc(self, nCode, wParam, lParam):
         if nCode >= 0 and self.enabled:
             info = ctypes.cast(lParam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
             if not (info.flags & LLMHF_INJECTED):
-                btn = None
-                is_down = False
-
                 if wParam == WM_MBUTTONDOWN:
-                    btn, is_down = "middle", True
+                    if self._handle_middle_event(True):
+                        return 1
                 elif wParam == WM_MBUTTONUP:
-                    btn, is_down = "middle", False
-                elif wParam == WM_XBUTTONDOWN:
+                    if self._handle_middle_event(False):
+                        return 1
+                elif wParam in (WM_XBUTTONDOWN, WM_XBUTTONUP):
+                    is_down = wParam == WM_XBUTTONDOWN
                     xbtn = (info.mouseData >> 16) & 0xFFFF
-                    if xbtn == XBUTTON1:
-                        btn, is_down = "xbutton1", True
-                    elif xbtn == XBUTTON2:
-                        btn, is_down = "xbutton2", True
-                elif wParam == WM_XBUTTONUP:
-                    xbtn = (info.mouseData >> 16) & 0xFFFF
-                    if xbtn == XBUTTON1:
-                        btn, is_down = "xbutton1", False
-                    elif xbtn == XBUTTON2:
-                        btn, is_down = "xbutton2", False
-
-                if btn is not None:
-                    if is_down:
-                        action = self.active_mappings.get(btn, "default")
-                        if action and action != "default":
-                            self._intercepted_buttons.add(btn)
-                            self._action_queue.put(action)
-                            return 1
-                    else:
-                        if btn in self._intercepted_buttons:
-                            self._intercepted_buttons.discard(btn)
-                            return 1
+                    btn = "xbutton1" if xbtn == XBUTTON1 else ("xbutton2" if xbtn == XBUTTON2 else None)
+                    if btn is not None:
+                        if is_down:
+                            action = self.active_mappings.get(btn, "default")
+                            if action and action != "default":
+                                self._intercepted_buttons.add(btn)
+                                self._action_queue.put(action)
+                                return 1
+                        else:
+                            if btn in self._intercepted_buttons:
+                                self._intercepted_buttons.discard(btn)
+                                return 1
 
         return user32.CallNextHookEx(self.hook_id, nCode, wParam, lParam)
 
@@ -512,7 +615,7 @@ class TP10RemapperApp:
 
         self.root = tk.Tk()
         self.root.title("Rexus TP10 Button Remapper")
-        self.root.geometry("590x390")
+        self.root.geometry("610x425")
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
 
@@ -581,7 +684,7 @@ class TP10RemapperApp:
         left_panel = ttk.LabelFrame(body, text="Profil Aplikasi", padding=8)
         left_panel.pack(side="left", fill="y", padx=(0, 12))
 
-        self.profile_listbox = tk.Listbox(left_panel, width=22, height=10, exportselection=False)
+        self.profile_listbox = tk.Listbox(left_panel, width=22, height=11, exportselection=False)
         self.profile_listbox.pack(fill="both", expand=True)
         self.profile_listbox.bind("<<ListboxSelect>>", self._on_select_profile)
 
@@ -602,7 +705,8 @@ class TP10RemapperApp:
         rows = [
             ("xbutton1", "Side Back (Bawah):"),
             ("xbutton2", "Side Forward (Atas):"),
-            ("middle", "Middle Click (Scroll):"),
+            ("middle", "Middle Click (1x):"),
+            ("middle_double", "Middle Click (2x Cepat):"),
         ]
 
         grid = ttk.Frame(right_panel)
@@ -615,7 +719,7 @@ class TP10RemapperApp:
             cb.grid(row=idx, column=1, sticky="ew", pady=6)
             self.combos[key] = cb
 
-        hint = "Ketik manual untuk custom shortcut (cth: ctrl+shift+t, f5, alt+left)"
+        hint = "Ketik manual untuk custom shortcut (cth: win+tab, ctrl+shift+t, f5)"
         ttk.Label(right_panel, text=hint, foreground="#555555", font=("Segoe UI", 8)).pack(anchor="w", pady=(6, 12))
 
         save_row = ttk.Frame(right_panel)
