@@ -1,0 +1,19 @@
+{
+  "default": {
+    "xbutton1": "default",
+    "xbutton2": "default",
+    "middle": "default"
+  },
+  "apps": {
+    "chrome.exe": {
+      "xbutton1": "ctrl+w",
+      "xbutton2": "ctrl+shift+t",
+      "middle": "default"
+    },
+    "code.exe": {
+      "xbutton1": "ctrl+c",
+      "xbutton2": "ctrl+v",
+      "middle": "ctrl+z"
+    }
+  }
+}
