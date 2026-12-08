@@ -15,6 +15,19 @@ import winreg
 from PIL import Image, ImageDraw
 import pystray
 
+from presets import (
+    DEFAULT_PROFILE_LABEL,
+    EXTENDED_VKS,
+    KNOWN_APP_NAMES,
+    VK_CODES,
+    get_dropdown_options,
+    has_app_presets,
+    is_separator,
+    is_valid_action,
+    resolve_code_to_label,
+    resolve_label_to_code,
+)
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 version_dll = ctypes.WinDLL("version", use_last_error=True)
@@ -158,91 +171,10 @@ version_dll.VerQueryValueW.argtypes = [
 ]
 version_dll.VerQueryValueW.restype = wintypes.BOOL
 
-VK_CODES = {
-    "ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
-    "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "space": 0x20,
-    "backspace": 0x08, "delete": 0x2E, "del": 0x2E,
-    "home": 0x24, "end": 0x23, "pgup": 0x21, "pgdn": 0x22,
-    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
-    "plus": 0xBB, "equal": 0xBB, "=": 0xBB,
-    "minus": 0xBD, "-": 0xBD,
-    "media_play_pause": 0xB3, "media_next": 0xB0, "media_prev": 0xB1,
-    "volume_mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF,
-    **{f"f{i}": 0x6F + i for i in range(1, 13)},
-    **{chr(c): c for c in range(ord("0"), ord("9") + 1)},
-    **{chr(c).lower(): c for c in range(ord("A"), ord("Z") + 1)},
-}
-
-EXTENDED_VKS = {
-    0x5B, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x26, 0x28, 0x25, 0x27,
-    0xB3, 0xB0, 0xB1, 0xAD, 0xAE, 0xAF,
-}
-
-PRESETS = {
-    "Default (Bawaan Mouse)": "default",
-    "Enter": "enter",
-    "Backspace": "backspace",
-    "Escape (Esc)": "esc",
-    "Zoom In Browser (Ctrl++)": "ctrl+plus",
-    "Zoom Out Browser (Ctrl+-)": "ctrl+minus",
-    "Reset Zoom Browser (Ctrl+0)": "ctrl+0",
-    "Task View (Win+Tab)": "win+tab",
-    "Copy (Ctrl+C)": "ctrl+c",
-    "Paste (Ctrl+V)": "ctrl+v",
-    "Undo (Ctrl+Z)": "ctrl+z",
-    "Tab Baru (Ctrl+T)": "ctrl+t",
-    "Tutup Tab (Ctrl+W)": "ctrl+w",
-    "Cari (Ctrl+F)": "ctrl+f",
-    "Redo (Ctrl+Y)": "ctrl+y",
-    "Undo (Ctrl+R)": "ctrl+r",
-    "Buka Tab Ditutup (Ctrl+Shift+T)": "ctrl+shift+t",
-    "Pindah Aplikasi (Alt+Tab)": "alt+tab",
-    "Show Desktop (Win+D)": "win+d",
-    "Screenshot (Win+Shift+S)": "win+shift+s",
-    "Play / Pause Media": "media_play_pause",
-    "Volume Naik": "volume_up",
-    "Volume Turun": "volume_down",
-    "Mute Audio": "volume_mute",
-    "Double Click (Kiri)": "double_click",
-    "Matikan Tombol (Disable)": "disable",
-}
-
-CODE_TO_PRESET = {v: k for k, v in PRESETS.items()}
 BUTTON_IDS = ("xbutton1", "xbutton2", "middle", "rbutton")
 APP_NAME = "TP10Remapper"
-DEFAULT_PROFILE_LABEL = "Default (Global)"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 OWN_PID = os.getpid()
-
-KNOWN_APP_NAMES = {
-    "explorer.exe": "File Explorer",
-    "chrome.exe": "Google Chrome",
-    "msedge.exe": "Microsoft Edge",
-    "firefox.exe": "Mozilla Firefox",
-    "brave.exe": "Brave Browser",
-    "opera.exe": "Opera Browser",
-    "code.exe": "Visual Studio Code",
-    "eclipse.exe": "Eclipse IDE",
-    "netbeans64.exe": "Apache NetBeans",
-    "idea64.exe": "IntelliJ IDEA",
-    "codeblocks.exe": "Code::Blocks",
-    "winword.exe": "Microsoft Word",
-    "excel.exe": "Microsoft Excel",
-    "powerpnt.exe": "Microsoft PowerPoint",
-    "vlc.exe": "VLC Media Player",
-    "whatsapp.exe": "WhatsApp",
-    "discord.exe": "Discord",
-    "spotify.exe": "Spotify",
-    "telegram.exe": "Telegram",
-    "zoom.exe": "Zoom Workplace",
-    "notepad.exe": "Notepad",
-    "mspaint.exe": "Paint",
-    "obs64.exe": "OBS Studio",
-    "steam.exe": "Steam",
-    "postman.exe": "Postman",
-    "systemsettings.exe": "Windows Settings",
-    "windowsterminal.exe": "Windows Terminal",
-}
 
 IGNORED_EXES = {
     "applicationframehost.exe", "textinputhost.exe", "shellexperiencehost.exe",
@@ -282,13 +214,6 @@ def empty_mapping() -> dict:
         "rbutton_double": "default",
         "rbutton_triple": "default",
     }
-
-def is_valid_action(action: str) -> bool:
-    action = action.strip().lower()
-    if action in ("default", "disable", "double_click"):
-        return True
-    parts = [p.strip() for p in action.split("+") if p.strip()]
-    return bool(parts) and all(p in VK_CODES for p in parts)
 
 def is_ignored_exe(exe_name: str) -> bool:
     exe = exe_name.lower()
@@ -494,7 +419,6 @@ def _scan_registry_apps() -> dict[str, str]:
 
 def scan_all_installed_apps() -> dict[str, str]:
     apps: dict[str, str] = {"explorer.exe": "File Explorer", "notepad.exe": "Notepad"}
-    # Prioritas: Start Menu (nama paling bersih) -> Registry -> Aplikasi berjalan
     for src in (_scan_start_menu_shortcuts(), _scan_registry_apps(), list_running_apps()):
         for exe, name in src.items():
             if exe not in apps:
@@ -987,7 +911,8 @@ class AddAppDialog(tk.Toplevel):
         self.listbox.delete(0, tk.END)
         for exe, name, is_running in items:
             prefix = "[Aktif] " if is_running else ""
-            self.listbox.insert(tk.END, f"{prefix}{name}  ({exe})")
+            badge = " ★" if has_app_presets(exe) else ""
+            self.listbox.insert(tk.END, f"{prefix}{name}  ({exe}){badge}")
 
     def _on_pick(self, _event=None):
         sel = self.listbox.curselection()
@@ -1028,11 +953,12 @@ class TP10RemapperApp:
         self.selected_profile = DEFAULT_PROFILE_LABEL
         self.profile_keys: list[str] = []
         self.installed_apps_cache: dict[str, str] = {}
+        self.last_valid_combo_values: dict[str, str] = {}
         self.tray_icon = None
 
         self.root = tk.Tk()
         self.root.title("Rexus TP10 Button Remapper")
-        self.root.geometry("675x445")
+        self.root.geometry("690x455")
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
 
@@ -1129,12 +1055,17 @@ class TP10RemapperApp:
         right_panel.pack(side="left", fill="both", expand=True)
 
         self.editing_lbl_var = tk.StringVar(value=f"Profil: {DEFAULT_PROFILE_LABEL}")
-        ttk.Label(right_panel, textvariable=self.editing_lbl_var, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
+        ttk.Label(right_panel, textvariable=self.editing_lbl_var, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+
+        self.preset_info_var = tk.StringVar(value="Menampilkan preset umum.")
+        ttk.Label(right_panel, textvariable=self.preset_info_var, foreground="#16a34a", font=("Segoe UI", 8)).pack(
+            anchor="w", pady=(0, 6)
+        )
 
         notebook = ttk.Notebook(right_panel)
         notebook.pack(fill="x", pady=(0, 8))
 
-        preset_labels = list(PRESETS.keys())
+        initial_options = get_dropdown_options(DEFAULT_PROFILE_LABEL)
         self.combos = {}
         tabs = [
             ("Side Back", "xbutton1"),
@@ -1155,14 +1086,16 @@ class TP10RemapperApp:
             ]
             for idx, (cfg_key, lbl) in enumerate(sub_rows):
                 ttk.Label(tab_frame, text=lbl).grid(row=idx, column=0, sticky="w", pady=5, padx=(0, 10))
-                cb = ttk.Combobox(tab_frame, values=preset_labels)
+                cb = ttk.Combobox(tab_frame, values=initial_options)
                 if cfg_key == "rbutton":
                     cb.set("Default (Bawaan Mouse)")
                     cb.configure(state="disabled")
+                else:
+                    cb.bind("<<ComboboxSelected>>", lambda _e, k=cfg_key: self._on_combo_selected(k))
                 cb.grid(row=idx, column=1, sticky="ew", pady=5)
                 self.combos[cfg_key] = cb
 
-        hint = "Custom manual: enter, backspace, ctrl+plus, ctrl+minus, win+tab, f5"
+        hint = "Custom manual: ctrl+slash, ctrl+shift+t, alt+f4, win+tab, f5"
         ttk.Label(right_panel, text=hint, foreground="#555555", font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 10))
 
         save_row = ttk.Frame(right_panel)
@@ -1192,6 +1125,14 @@ class TP10RemapperApp:
         ).pack(side="left")
         ttk.Button(footer_btns, text="Sembunyikan ke Tray", command=self.hide_to_tray).pack(side="right")
 
+    def _on_combo_selected(self, cfg_key: str):
+        cb = self.combos[cfg_key]
+        val = cb.get()
+        if is_separator(val):
+            cb.set(self.last_valid_combo_values.get(cfg_key, "Default (Bawaan Mouse)"))
+        else:
+            self.last_valid_combo_values[cfg_key] = val
+
     def _refresh_profile_list(self, select: str = DEFAULT_PROFILE_LABEL):
         self.profile_listbox.delete(0, tk.END)
         app_keys = sorted(self.config["apps"].keys(), key=lambda k: self.get_profile_display_name(k).lower())
@@ -1215,14 +1156,19 @@ class TP10RemapperApp:
     def _load_profile_into_editor(self, profile_key: str):
         self.selected_profile = profile_key
         is_default = profile_key == DEFAULT_PROFILE_LABEL
+        disp = self.get_profile_display_name(profile_key)
         if is_default:
             self.editing_lbl_var.set(f"Profil: {DEFAULT_PROFILE_LABEL}")
+            self.preset_info_var.set("Menampilkan preset umum & sistem Windows.")
         else:
-            disp = self.get_profile_display_name(profile_key)
             self.editing_lbl_var.set(f"Profil: {disp} ({profile_key})")
+            if has_app_presets(profile_key):
+                self.preset_info_var.set(f"Preset khusus {disp} aktif di bagian atas dropdown.")
+            else:
+                self.preset_info_var.set("Belum ada preset khusus — menampilkan preset umum.")
 
         self.del_btn.configure(state="disabled" if is_default else "normal")
-
+        dropdown_options = get_dropdown_options(profile_key, disp)
         mapping = self.config["default"] if is_default else self.config["apps"].get(profile_key, empty_mapping())
         for key, cb in self.combos.items():
             if key == "rbutton":
@@ -1230,8 +1176,11 @@ class TP10RemapperApp:
                 cb.set("Default (Bawaan Mouse)")
                 cb.configure(state="disabled")
                 continue
+            cb.configure(values=dropdown_options)
             code = mapping.get(key, "default")
-            cb.set(CODE_TO_PRESET.get(code, code))
+            label = resolve_code_to_label(profile_key, code)
+            cb.set(label)
+            self.last_valid_combo_values[key] = label
 
     def add_app_profile(self):
         existing = set(self.config["apps"].keys())
@@ -1264,7 +1213,10 @@ class TP10RemapperApp:
                 new_map[key] = "default"
                 continue
             raw = cb.get().strip()
-            code = PRESETS.get(raw, raw.lower())
+            if is_separator(raw):
+                messagebox.showwarning("Pilihan Tidak Valid", "Judul pembatas grup tidak bisa dipilih sebagai tombol.")
+                return
+            code = resolve_label_to_code(self.selected_profile, raw)
             if not is_valid_action(code):
                 messagebox.showerror("Shortcut Tidak Valid", f"Format tombol '{raw}' tidak dikenali.")
                 return
