@@ -193,6 +193,8 @@ PRESETS = {
     "Tab Baru (Ctrl+T)": "ctrl+t",
     "Tutup Tab (Ctrl+W)": "ctrl+w",
     "Cari (Ctrl+F)": "ctrl+f",
+    "Redo (Ctrl+Y)": "ctrl+y",
+    "Undo (Ctrl+R)": "ctrl+r",
     "Buka Tab Ditutup (Ctrl+Shift+T)": "ctrl+shift+t",
     "Pindah Aplikasi (Alt+Tab)": "alt+tab",
     "Show Desktop (Win+D)": "win+d",
